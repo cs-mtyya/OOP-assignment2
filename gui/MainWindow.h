@@ -12,10 +12,15 @@ class QPlainTextEdit;
 class QPushButton;
 class QTabWidget;
 class QTextEdit;
+class QResizeEvent;
+class QWidget;
 
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     void chooseProgram();
@@ -45,6 +50,7 @@ private:
     QPlainTextEdit* programEditor_;
     QTabWidget* monitorTabs_;
     QTextEdit* statusView_;
+    QWidget* logoRevealOverlay_;
     bool programLoaded_;
 };
 

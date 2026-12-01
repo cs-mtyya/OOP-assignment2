@@ -4,21 +4,30 @@
 #include <QFileDialog>
 #include <QFile>
 #include <QFontDatabase>
+#include <QEnterEvent>
+#include <QEasingCurve>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPaintEvent>
 #include <QPushButton>
 #include <QPlainTextEdit>
+#include <QPainterPath>
 #include <QRegularExpression>
+#include <QResizeEvent>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTemporaryFile>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QDir>
+#include <QTimer>
 
 #include <cstdint>
 #include <iostream>
@@ -68,6 +77,256 @@ QLineEdit* makeHexInput(const QString& initialValue, int maxLength) {
     input->setAlignment(Qt::AlignRight);
     return input;
 }
+
+void drawChipMark(QPainter& painter, const QRectF& rect) {
+    painter.save();
+    painter.translate(rect.topLeft());
+    painter.scale(rect.width() / 100.0, rect.height() / 100.0);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(QStringLiteral("#22e6f2")), 3.8,
+                        Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+
+    painter.drawRoundedRect(QRectF(27, 21, 46, 58), 10, 10);
+    for (qreal x : {40.0, 50.0, 60.0}) {
+        painter.drawLine(QPointF(x, 21), QPointF(x, 8));
+        painter.drawLine(QPointF(x, 79), QPointF(x, 92));
+    }
+    for (qreal y : {39.0, 63.0}) {
+        painter.drawLine(QPointF(27, y), QPointF(11, y));
+        painter.drawEllipse(QPointF(7, y), 3.2, 3.2);
+        painter.drawLine(QPointF(73, y), QPointF(89, y));
+        painter.drawEllipse(QPointF(93, y), 3.2, 3.2);
+    }
+
+    QPainterPath letterV;
+    letterV.moveTo(36, 34);
+    letterV.lineTo(49, 68);
+    letterV.lineTo(64, 34);
+    letterV.lineTo(75, 34);
+    letterV.lineTo(55, 75);
+    letterV.lineTo(44, 75);
+    letterV.lineTo(25, 34);
+    letterV.closeSubpath();
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(QStringLiteral("#22e6f2")));
+    painter.drawPath(letterV);
+    painter.restore();
+}
+
+class VoleChipMark : public QWidget {
+public:
+    explicit VoleChipMark(QWidget* parent = nullptr)
+        : QWidget(parent), markPaintEnabled_(true) {
+        setObjectName(QStringLiteral("logoMark"));
+        setFixedSize(48, 48);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+    void setMarkPaintEnabled(bool enabled) {
+        markPaintEnabled_ = enabled;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (!markPaintEnabled_) {
+            return;
+        }
+        QPainter painter(this);
+        drawChipMark(painter, QRectF(rect()).adjusted(1, 1, -1, -1));
+    }
+
+private:
+    bool markPaintEnabled_;
+};
+
+class LogoRevealOverlay : public QWidget {
+public:
+    LogoRevealOverlay(QWidget* parent, VoleChipMark* headerMark)
+        : QWidget(parent), headerMark_(headerMark), progress_(0.0) {
+        setAttribute(Qt::WA_NoSystemBackground);
+        setGeometry(parent->rect());
+        beginButton_ = new QPushButton(QStringLiteral("LET'S BEGIN  →"), this);
+        beginButton_->setObjectName(QStringLiteral("primaryButton"));
+        beginButton_->setFixedSize(220, 52);
+        beginButton_->setCursor(Qt::PointingHandCursor);
+        beginButton_->setStyleSheet(QStringLiteral(
+            "QPushButton { background: #5eead4; color: #041512; border: 1px solid #8af3df;"
+            " border-radius: 12px; padding: 10px 22px; font-size: 11pt; font-weight: 900;"
+            " letter-spacing: 1px; }"
+            "QPushButton:disabled { background: #5eead4; color: #041512; }"));
+        animation_.setDuration(1900);
+        animation_.setStartValue(0.0);
+        animation_.setEndValue(1.0);
+        animation_.setEasingCurve(QEasingCurve::InOutCubic);
+        connect(&animation_, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant& value) {
+                    progress_ = value.toReal();
+                    update();
+                });
+        connect(&animation_, &QVariantAnimation::finished, this, [this] {
+            headerMark_->setMarkPaintEnabled(true);
+            hide();
+        });
+        connect(beginButton_, &QPushButton::clicked, this, [this] { begin(); });
+        positionBeginButton();
+    }
+
+    void showWelcome() {
+        setGeometry(parentWidget()->rect());
+        progress_ = 0.0;
+        headerMark_->setMarkPaintEnabled(false);
+        beginButton_->show();
+        positionBeginButton();
+        show();
+        raise();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        positionBeginButton();
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(rect(), Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+
+        painter.fillRect(rect(), QColor(QStringLiteral("#070b13")));
+
+        const qreal side = 48.0 + (qMin(width() * 0.38, height() * 0.40) - 48.0)
+                                      * (1.0 - progress_);
+        const QPointF startCenter(width() * 0.5, height() * 0.34);
+        const QPoint headerTopLeft = headerMark_->mapTo(parentWidget(), QPoint(0, 0));
+        const QPointF endCenter(headerTopLeft.x() + headerMark_->width() * 0.5,
+                    headerTopLeft.y() + headerMark_->height() * 0.5);
+        const QPointF center = startCenter + (endCenter - startCenter) * progress_;
+        const QRectF markRect(center.x() - side * 0.5, center.y() - side * 0.5,
+                              side, side);
+        drawChipMark(painter, markRect);
+
+        const qreal wordmarkOpacity = qBound(0.0, 1.0 - progress_ * 1.65, 1.0);
+        if (wordmarkOpacity > 0.01) {
+            painter.save();
+            painter.setOpacity(wordmarkOpacity);
+            QFont wordmarkFont(QStringLiteral("Segoe UI"));
+            wordmarkFont.setPixelSize(qMax(18, qRound(side * 0.115)));
+            wordmarkFont.setWeight(QFont::Black);
+            painter.setFont(wordmarkFont);
+            painter.setPen(QColor(QStringLiteral("#e8edf5")));
+            const qreal wordmarkY = center.y() + side * 0.70;
+            painter.drawText(QRectF(0, wordmarkY, width(), side * 0.22),
+                             Qt::AlignHCenter | Qt::AlignTop,
+                             QStringLiteral("V O L E   M A C H I N E"));
+            painter.restore();
+        }
+
+        const qreal welcomeTextOpacity = qBound(0.0, 1.0 - progress_ * 1.8, 1.0);
+        if (welcomeTextOpacity > 0.01) {
+            painter.save();
+            painter.setOpacity(welcomeTextOpacity);
+            QFont taglineFont(QStringLiteral("Segoe UI"));
+            taglineFont.setPixelSize(13);
+            taglineFont.setLetterSpacing(QFont::AbsoluteSpacing, 2.0);
+            painter.setFont(taglineFont);
+            painter.setPen(QColor(QStringLiteral("#91a4bb")));
+            painter.drawText(QRectF(0, center.y() + side * 0.96, width(), 32),
+                             Qt::AlignHCenter | Qt::AlignTop,
+                             QStringLiteral("A TINY MACHINE. A WORLD OF INSTRUCTIONS."));
+            painter.restore();
+        }
+    }
+
+private:
+    void begin() {
+        if (animation_.state() == QAbstractAnimation::Running) {
+            return;
+        }
+        beginButton_->hide();
+        animation_.start();
+    }
+
+    void positionBeginButton() {
+        if (!beginButton_) {
+            return;
+        }
+        beginButton_->move((width() - beginButton_->width()) / 2,
+                           qRound(height() * 0.84));
+    }
+
+    QVariantAnimation animation_;
+    VoleChipMark* headerMark_;
+    qreal progress_;
+    QPushButton* beginButton_ = nullptr;
+};
+
+class AnimatedButton : public QPushButton {
+public:
+    explicit AnimatedButton(const QString& text, QWidget* parent = nullptr)
+        : QPushButton(text, parent), overlayProgress_(0.0) {
+        overlayAnimation_.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&overlayAnimation_, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant& value) {
+                    overlayProgress_ = value.toDouble();
+                    update();
+                });
+    }
+
+protected:
+    void enterEvent(QEnterEvent* event) override {
+        QPushButton::enterEvent(event);
+        if (isEnabled()) {
+            animateOverlay(0.45, 150);
+        }
+    }
+
+    void leaveEvent(QEvent* event) override {
+        QPushButton::leaveEvent(event);
+        animateOverlay(0.0, 130);
+    }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        QPushButton::mousePressEvent(event);
+        if (event->button() == Qt::LeftButton && isEnabled()) {
+            animateOverlay(1.0, 75);
+        }
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        QPushButton::mouseReleaseEvent(event);
+        animateOverlay(underMouse() ? 0.45 : 0.0, 140);
+    }
+
+    void paintEvent(QPaintEvent* event) override {
+        QPushButton::paintEvent(event);
+        if (overlayProgress_ <= 0.001) {
+            return;
+        }
+
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::white);
+        painter.setOpacity(overlayProgress_ * 0.22);
+        painter.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 7, 7);
+    }
+
+private:
+    void animateOverlay(qreal target, int duration) {
+        overlayAnimation_.stop();
+        overlayAnimation_.setDuration(duration);
+        overlayAnimation_.setStartValue(overlayProgress_);
+        overlayAnimation_.setEndValue(target);
+        overlayAnimation_.start();
+    }
+
+    QVariantAnimation overlayAnimation_;
+    qreal overlayProgress_;
+};
 }
 
 MainWindow::MainWindow(QWidget* parent)
@@ -87,6 +346,7 @@ MainWindow::MainWindow(QWidget* parent)
     programEditor_(nullptr),
     monitorTabs_(nullptr),
       statusView_(nullptr),
+            logoRevealOverlay_(nullptr),
       programLoaded_(false) {
     setWindowTitle(QStringLiteral("Vole Machine Simulator"));
     setMinimumSize(1040, 700);
@@ -98,10 +358,7 @@ MainWindow::MainWindow(QWidget* parent)
     root->setSpacing(18);
 
     auto* topBar = new QHBoxLayout;
-    auto* logo = new QLabel(QStringLiteral("V"), central);
-    logo->setObjectName(QStringLiteral("logoMark"));
-    logo->setAlignment(Qt::AlignCenter);
-    logo->setFixedSize(48, 48);
+    auto* logo = new VoleChipMark(central);
     auto* brandLayout = new QVBoxLayout;
     brandLayout->setSpacing(1);
     auto* heading = new QLabel(QStringLiteral("VOLE MACHINE"), central);
@@ -131,7 +388,7 @@ MainWindow::MainWindow(QWidget* parent)
     programLayout->setSpacing(10);
     programPath_ = new QLineEdit(programGroup);
     programPath_->setPlaceholderText(QStringLiteral("Optional: open an existing .txt file"));
-    auto* browseButton = new QPushButton(QStringLiteral("Browse files  ↗"), programGroup);
+    auto* browseButton = new AnimatedButton(QStringLiteral("Browse files  ↗"), programGroup);
     auto* fileRow = new QHBoxLayout;
     fileRow->addWidget(programPath_, 1);
     fileRow->addWidget(browseButton);
@@ -139,7 +396,7 @@ MainWindow::MainWindow(QWidget* parent)
     addressLabel->setObjectName(QStringLiteral("fieldLabel"));
     startAddress_ = makeHexInput(QStringLiteral("00"), 2);
     startAddress_->setToolTip(QStringLiteral("Hexadecimal start address, 00–FE"));
-    auto* loadButton = new QPushButton(QStringLiteral("↓   LOAD EDITOR INTO MEMORY"), programGroup);
+    auto* loadButton = new AnimatedButton(QStringLiteral("↓   LOAD EDITOR INTO MEMORY"), programGroup);
     loadButton->setObjectName(QStringLiteral("primaryButton"));
     loadButton->setMinimumHeight(42);
     programLayout->addLayout(fileRow);
@@ -156,10 +413,10 @@ MainWindow::MainWindow(QWidget* parent)
     executionGroup->setObjectName(QStringLiteral("panel"));
     auto* executionLayout = new QVBoxLayout(executionGroup);
     executionLayout->setSpacing(9);
-    runButton_ = new QPushButton(QStringLiteral("▶   RUN EDITOR CODE"), executionGroup);
+    runButton_ = new AnimatedButton(QStringLiteral("▶   RUN EDITOR CODE"), executionGroup);
     runButton_->setObjectName(QStringLiteral("runButton"));
-    stepButton_ = new QPushButton(QStringLiteral("▸   STEP ONE INSTRUCTION"), executionGroup);
-    resetButton_ = new QPushButton(QStringLiteral("↺   RESET MACHINE"), executionGroup);
+    stepButton_ = new AnimatedButton(QStringLiteral("▸   STEP ONE INSTRUCTION"), executionGroup);
+    resetButton_ = new AnimatedButton(QStringLiteral("↺   RESET MACHINE"), executionGroup);
     runButton_->setMinimumHeight(44);
     stepButton_->setMinimumHeight(40);
     resetButton_->setMinimumHeight(40);
@@ -185,7 +442,7 @@ MainWindow::MainWindow(QWidget* parent)
     registerValue_ = makeHexInput(QString(), 2);
     registerValue_->setPlaceholderText(QStringLiteral("00–FF"));
     registerValue_->setToolTip(QStringLiteral("New register value in hexadecimal"));
-    editRegisterButton_ = new QPushButton(QStringLiteral("APPLY"), editGroup);
+    editRegisterButton_ = new AnimatedButton(QStringLiteral("APPLY"), editGroup);
     registerForm->addWidget(new QLabel(QStringLiteral("Register index (hex)"), editGroup), 0, 0);
     registerForm->addWidget(new QLabel(QStringLiteral("New value (hex)"), editGroup), 0, 1);
     registerForm->addWidget(registerIndex_, 1, 0);
@@ -201,7 +458,7 @@ MainWindow::MainWindow(QWidget* parent)
     memoryValue_ = makeHexInput(QString(), 2);
     memoryValue_->setPlaceholderText(QStringLiteral("00–FF"));
     memoryValue_->setToolTip(QStringLiteral("Byte to write at that address, in hexadecimal"));
-    editMemoryButton_ = new QPushButton(QStringLiteral("APPLY"), editGroup);
+    editMemoryButton_ = new AnimatedButton(QStringLiteral("APPLY"), editGroup);
     memoryForm->addWidget(new QLabel(QStringLiteral("Memory address (hex)"), editGroup), 0, 0);
     memoryForm->addWidget(new QLabel(QStringLiteral("New value (hex)"), editGroup), 0, 1);
     memoryForm->addWidget(memoryAddress_, 1, 0);
@@ -223,7 +480,7 @@ MainWindow::MainWindow(QWidget* parent)
         QStringLiteral("One 4-digit hexadecimal instruction per line. Lines starting with ; are comments."),
         editorPage);
     editorHint->setObjectName(QStringLiteral("monitorHint"));
-    auto* saveButton = new QPushButton(QStringLiteral("Save As…"), editorPage);
+    auto* saveButton = new AnimatedButton(QStringLiteral("Save As…"), editorPage);
     editorToolbar->addWidget(editorHint, 1);
     editorToolbar->addWidget(saveButton);
     programEditor_ = new QPlainTextEdit(editorPage);
@@ -256,8 +513,7 @@ MainWindow::MainWindow(QWidget* parent)
     setCentralWidget(central);
     setStyleSheet(QStringLiteral(
         "QMainWindow, QWidget { background: #090d18; color: #e6edf7; font-family: 'Segoe UI'; font-size: 10pt; }"
-        "QLabel#logoMark { color: #07111b; font-size: 27px; font-weight: 900; border-radius: 14px;"
-        " background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #5eead4, stop:1 #22d3ee); }"
+        "QWidget#logoMark { background: transparent; }"
         "QLabel#heading { color: #f2f7ff; font-size: 21px; font-weight: 800; letter-spacing: 3px; }"
         "QLabel#subtitle, QLabel#monitorHint { color: #76869f; font-size: 9px; letter-spacing: 1px; }"
         "QLabel#stateBadge { color: #67e8c1; background: #10251f; border: 1px solid #1e5143;"
@@ -283,13 +539,9 @@ MainWindow::MainWindow(QWidget* parent)
         "QTabBar::tab:selected { background: #0e1422; color: #5eead4; }"
         "QPushButton { background: #182235; border: 1px solid #2b3a51; border-radius: 7px;"
         " padding: 9px 12px; color: #c9d6e8; font-weight: 700; }"
-        "QPushButton:hover { background: #223149; border-color: #3a526f; color: #ffffff; }"
-        "QPushButton:pressed { background: #142033; }"
         "QPushButton:disabled { color: #536176; background: #111827; border-color: #202a39; }"
         "QPushButton#primaryButton { color: #041512; background: #5eead4; border: none; font-weight: 900; }"
-        "QPushButton#primaryButton:hover { background: #8af3df; }"
-        "QPushButton#runButton { color: #06120e; background: #34d399; border: none; font-weight: 900; }"
-        "QPushButton#runButton:hover { background: #6ee7b7; }"));
+        "QPushButton#runButton { color: #06120e; background: #34d399; border: none; font-weight: 900; }"));
 
     connect(browseButton, &QPushButton::clicked, this, [this] { chooseProgram(); });
     connect(saveButton, &QPushButton::clicked, this, [this] { saveProgramAs(); });
@@ -307,6 +559,17 @@ MainWindow::MainWindow(QWidget* parent)
 
     setMachineLoaded(false);
     refreshStatus(QStringLiteral("Ready. Load a program to begin."));
+    auto* logoReveal = new LogoRevealOverlay(this, logo);
+    logoRevealOverlay_ = logoReveal;
+    QTimer::singleShot(0, logoReveal, [logoReveal] { logoReveal->showWelcome(); });
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    if (logoRevealOverlay_ && logoRevealOverlay_->isVisible()) {
+        logoRevealOverlay_->setGeometry(rect());
+        logoRevealOverlay_->raise();
+    }
 }
 
 void MainWindow::chooseProgram() {
